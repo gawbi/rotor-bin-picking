@@ -1,0 +1,90 @@
+// 작업 흐름 그림. 다시 그리기: dot -Tpng -Gdpi=120 tools/workflow.dot -o previews/00_workflow.png
+// 색: 초록 = 끝남, 노랑 = 하는 중, 흰색 = 아직, 파랑 = 사용자가 작성, 회색 점선 = 이번 범위 밖
+digraph workflow {
+    rankdir=TB; compound=true; newrank=true; nodesep=0.3; ranksep=0.45;
+    fontname="NanumGothic"; fontsize=15; labelloc=t;
+    label="로터 빈 피킹 시뮬레이션: 작업 흐름 (2026-12-08 기준)\n초록 = 끝남   노랑 = 하는 중   흰색 = 아직   파랑 = 사용자가 작성   회색 점선 = 이번 범위 밖";
+    node [fontname="NanumGothic", fontsize=11, shape=box, style="rounded,filled", fillcolor=white, color="#555555"];
+    edge [fontname="NanumGothic", fontsize=9, color="#555555"];
+
+    subgraph cluster_in {
+        label="① 받은 것"; style="rounded"; color="#999999";
+        in_task [label="과제 STL 4종\n팔레트, 받침대, 펜스, 도어", fillcolor="#c8e6c9"];
+        in_photo [label="실물 사진 IMG_1017\n구멍이 위를 보게 층층이", fillcolor="#c8e6c9"];
+        in_rotor [label="로터 CAD\ngear_part.stl", fillcolor="#c8e6c9"];
+        in_crate [label="노란 상자 STL", fillcolor="#c8e6c9"];
+        in_grip [label="로터 그리퍼 STL\n육각 핀, 벌려서 잡는다", fillcolor="#c8e6c9"];
+        in_urdf [label="FANUC M-20iD/25\nURDF", fillcolor="#c8e6c9"];
+    }
+
+    subgraph cluster_prep {
+        label="② 준비 (한 번만)"; style="rounded"; color="#999999";
+        s0 [label="0. tools/preview_stl.py\nSTL을 previews/*.png 사진으로", fillcolor="#c8e6c9"];
+        s1 [label="1. layout.py\n치수, 배치, 도달성 검사", fillcolor="#c8e6c9"];
+        s2 [label="2. kinematics.py\n정기구학, 역기구학", fillcolor="#c8e6c9"];
+        s3 [label="3. build_assets.py\nSTL과 URDF를 assets/*.usd로", fillcolor="#c8e6c9"];
+    }
+
+    subgraph cluster_run {
+        label="③ 실행: sim.py (Isaac Sim 6.2)"; style="rounded"; color="#999999";
+        r_scene [label="씬 구성\n받침대 + 로봇, 팔레트, 상자 8개, 펜스 12 + 도어 2", fillcolor="#c8e6c9"];
+        r_fill [label="상자 채우기\n층별로 놓고 물리로 정착", fillcolor="#c8e6c9"];
+        subgraph cluster_loop {
+            label="피킹 루프"; style="rounded,dashed"; color="#1565c0";
+            p_scan [label="스캔 자세로 이동\nZivid 깊이 촬영", fillcolor="#c8e6c9"];
+            p_find [label="5. vision.py  find()\n깊이에서 구멍 검출, 평면, yaw\n= 6D pose", fillcolor="#c8e6c9"];
+            p_order [label="pick_order()\n어느 것부터 집을지", fillcolor="#bbdefb"];
+            p_jaw [label="조 방향 선택\n벽과 안 부딪히는 방향\n안 되면 툴을 기울인다", fillcolor="#c8e6c9"];
+            p_grip [label="4. arm.py\n핀 10 mm 삽입, 벌려 잡기\n멈춘 폭으로 파지 판정", fillcolor="#c8e6c9"];
+            p_place [label="들어 올려 빈 상자에 놓기", fillcolor="#c8e6c9"];
+        }
+        r_next [label="후보가 없으면\n다음 상자\n(상자 1~7은 시험 안 함)", fillcolor="#fff59d"];
+    }
+
+    subgraph cluster_out {
+        label="④ 나오는 것"; style="rounded"; color="#999999";
+        o_log [label="logs/picks_*.csv\n추정 자세와 정답의 차이, 성공 여부", fillcolor="#c8e6c9"];
+        o_video [label="logs/video/*.mp4\n셀 화면 + Zivid 화면 + 진행 상황\n엣지케이스 모음 edge_cases.mp4", fillcolor="#c8e6c9"];
+        o_data [label="데이터셋 data/rotor\nRGB, 깊이, 마스크, 정답 자세\nZivid 유사 노이즈와 조명(가정값)", fillcolor="#c8e6c9"];
+    }
+
+    subgraph cluster_check {
+        label="⑤ 검증"; style="rounded"; color="#999999";
+        v1 [label="layout, vision, zivid\n자체 검사 (Isaac 없이)", fillcolor="#c8e6c9"];
+        v2 [label="--no-eye 6회\n6/6", fillcolor="#c8e6c9"];
+        v3 [label="비전 포함 30회\n30/30, 오차 0.05 mm", fillcolor="#c8e6c9"];
+        v4 [label="잡음 70회, 오차 0.5~2.5 mm\n모두 성공", fillcolor="#c8e6c9"];
+        v5 [label="상자 8개(로터 1224개)\n실시간의 0.7배, RAM 7.1 GB", fillcolor="#c8e6c9"];
+    }
+
+    subgraph cluster_real {
+        label="⑥ 현실로 (이번 범위 밖)"; style="rounded,dashed"; color="#999999";
+        node [style="rounded,filled,dashed", fillcolor="#eeeeee"];
+        x1 [label="실물 Zivid 촬영본으로\n노이즈와 조명 맞추기"];
+        x2 [label="학습 모델로 find() 교체\nSAM6D + FoundationPose 등"];
+        x3 [label="핸드아이 캘리브레이션\n실기 시험"];
+        x4 [label="한 층을 비우면 툴 교체\n상자 그리퍼로 팔레타이징"];
+    }
+
+    in_task -> s0; in_rotor -> s0; in_crate -> s0; in_grip -> s0;
+    in_photo -> s1 [label="적재 모양"];
+    in_urdf -> s2;
+    s0 -> s1 [label="치수 확인"];
+    s2 -> s1 [label="닿는가"];
+    s1 -> s3;
+    in_urdf -> s3; in_grip -> s3;
+    s3 -> r_scene;
+    r_scene -> r_fill -> p_scan -> p_find -> p_order -> p_jaw -> p_grip -> p_place;
+    p_place -> p_scan [label="다시 스캔", constraint=false];
+    p_find -> r_next [style=dashed];
+    r_next -> p_scan [style=dashed, constraint=false];
+    p_place -> o_log;
+    p_place -> o_video [label="--video"];
+    p_scan -> o_data [label="--dataset"];
+    { rank=same; v1; v2; v3; v4; v5; }
+    { rank=same; x1; x2; x3; x4; }
+    v1 -> v2 -> v3 -> v4 -> v5;
+    o_log -> v3 [style=dotted];
+    o_data -> x1 -> x2 -> x3 -> x4;
+    v3 -> x2 [style=invis];
+}
