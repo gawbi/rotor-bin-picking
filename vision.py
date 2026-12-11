@@ -156,10 +156,10 @@ def errors(found, truth):
 
 
 if __name__ == "__main__":
-    from layout import CRATES, EYE_K, EYE_SIZE, PITCH, nest, scan, top_of
+    from layout import STACK, EYE_K, EYE_SIZE, PITCH, nest, scan, top_of
 
     rng = np.random.default_rng(1)
-    crate = CRATES[5]
+    crate = STACK[1]
     eye = scan(crate)[1]
     rotors = [pose(spot[:3], rot((0, 0, 1), spot[3])) for spot in nest(2, rng)]
     gone = set(51 + rng.choice(51, 10, replace=False))  # 위층에서 열 개를 집어냈다: 빈자리로 아래층이 보인다

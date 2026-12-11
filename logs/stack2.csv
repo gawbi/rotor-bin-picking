@@ -1,0 +1,4 @@
+crate,from_level,slot,to_level,cycle_s,stretch_max,blocked,off_xy_mm,off_z_mm,tilt_deg
+6,2,1,1,10.3,0.781,0,1.6,3.0,0.0
+7,2,2,1,10.5,0.774,0,4.0,3.0,0.0
+8,2,3,1,10.5,0.792,0,3.1,0.0,0.0

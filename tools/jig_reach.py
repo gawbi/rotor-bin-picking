@@ -17,7 +17,7 @@ import numpy as np  # noqa: E402
 from matplotlib import font_manager  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from layout import BASE, CRATE_SIZE, CRATES, DROP, FENCE_X, FENCE_Y, PALLET, PALLET_SIZE, ROOT, TCP, back, chain, frame, solve  # noqa: E402
+from layout import BASE, CRATE_SIZE, DROP, STACK, FENCE_X, FENCE_Y, PALLET, PALLET_SIZE, ROOT, TCP, back, chain, frame, solve  # noqa: E402
 
 SPLIT = 0.263  # 로봇 플랜지에서 MS|TP 결합면까지(브라켓 5 + 익스텐션 200 + MS 58)
 LIFT = 0.22  # 가정: 위에서 내려놓는 지그. 매달린 툴(결합면 아래 182mm)이 지그 위로 다 빠질 때까지 곧게 올린다
@@ -51,7 +51,7 @@ for ax, height in zip(axes, HEIGHTS):
     for name, (cx, cy), (sx, sy), color in [("로봇", (0, 0), (0.6, 0.6), "#37474f"), ("팔레트", PALLET, PALLET_SIZE[:2], "#1565c0"), ("놓는 상자", DROP[:2, 3], CRATE_SIZE[:2], "#f9a825")]:
         ax.add_patch(plt.Rectangle((cx - sx / 2, cy - sy / 2), sx, sy, fill=False, ec=color, lw=2))
         ax.text(cx, cy, name, ha="center", va="center", fontsize=9, color=color, weight="bold")
-    for crate in CRATES:
+    for crate in STACK:
         ax.add_patch(plt.Rectangle(crate[:2, 3] - np.array(CRATE_SIZE[:2]) / 2, *CRATE_SIZE[:2], fill=False, ec="#f9a825", lw=0.8))
     ax.add_patch(plt.Rectangle((FENCE_X[0], -FENCE_Y), FENCE_X[1] - FENCE_X[0], 2 * FENCE_Y, fill=False, ec="black", lw=2.5))
     ax.text(FENCE_X[1] - 0.03, 0, "도어", rotation=90, ha="right", va="center", fontsize=9)

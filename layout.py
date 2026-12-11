@@ -39,9 +39,17 @@ CRATE_FLOOR = 0.0115  # 바닥 윗면의 높이
 # ── 셀 ──
 BASE = pose((0, 0, 0.41))  # 로봇 베이스(받침대 윗면)
 PALLET, PALLET_SIZE = (1.05, 0.0), (1.1, 1.1, 0.12)
-CRATES = [pose((x, y, PALLET_SIZE[2])) for x in (0.855, 1.245) for y in (-0.375, -0.125, 0.125, 0.375)]
-DROP = pose((0.0, -0.85, PALLET_SIZE[2]))  # 집은 로터를 놓는 빈 상자. 팔레트 위의 상자와 같은 높이에 둔다: 옮기는 높이 하나로 양쪽 테두리를 다 넘는다
+# 집은 로터를 놓는 빈 상자(가정: 실제로 놓는 곳은 미확인). 빈 상자 팔레트가 -y를 차지해서 +y에 둔다(tools/stand_spots.py)
+DROP = pose((0.0, 0.85, PALLET_SIZE[2]))
 FENCE_X, FENCE_Y, PANEL = (-1.0, 2.075), 2.05, 1.025  # 펜스가 두르는 범위와 패널 한 장의 폭
+# 상자(2026-12-08 사용자): 한 단 2 x 3을 여러 단으로 쌓는다. 번호는 위에서 볼 때 시계방향(123 / 654): 로봇에서 볼 때 먼 줄의 왼쪽부터 1 2 3, 가까운 줄로 돌아와 4 5 6
+STACK = [pose((x, y, PALLET_SIZE[2])) for x, ys in ((1.245, (0.25, 0.0, -0.25)), (0.855, (-0.25, 0.0, 0.25))) for y in ys]
+# 빈 상자 팔레트 = 들어오는 팔레트를 J1 둘레로 오른쪽 90도 돌린 자리(놓는 상자 쪽). 그대로면 두 팔레트(1.1 m)의 모서리가 50 mm 겹쳐서 0.10 뒤(-x)로 민다
+TO_EMPTY = pose((-0.10, 0, 0)) @ pose((0, 0, 0), rot((0, 0, 1), -np.pi / 2))
+# 툴 거치대: 자리 E(놓는 상자 뒤, 2026-12-11 사용자 동의). 툴을 아래로 매단 슬롯 두 개를 로봇에서 같은 거리에 나란히 두고, 위에서 곧게 내려 건다(방식은 가정)
+STAND, STAND_PITCH = (-0.62, 0.75), 0.30  # 두 슬롯의 가운데, 슬롯 간격(상자 그리퍼 폭 0.18 + 여유)
+STAND_HEIGHT, STAND_LIFT = 0.60, 0.22  # 결합면의 바닥에서의 높이, 곧게 오르내리는 거리(매달린 툴 182 mm가 거치대 위로 다 빠질 때까지)
+SPLIT = 0.263  # 로봇 플랜지에서 MS|TP 결합면까지(브라켓 5 + 익스텐션 200 + MS 58). 툴을 내려놓은 손목은 이 길이의 툴로 계산한다
 
 # ── 엔드이펙터 ──
 TCP = 0.445  # 로봇 플랜지 면에서 핀 끝까지
@@ -55,6 +63,13 @@ ENVELOPE = ((0.020, 0.024, 0.008), (0.060, 0.0315, 0.006), (0.0795, 0.033, 0.015
 LEANS = np.radians((6, 12, 18))  # 벽에 걸리는 자리에서 툴을 벽 반대쪽으로 기울여 보는 각들(작은 것부터). 조는 핀 끝 위 60mm라 6도에 5.7mm씩 비킨다
 HALF_TURN = pose((0, 0, 0), rot((1, 0, 0), np.pi))  # 툴 축 둘레로 반 바퀴. 조 두 개는 대칭이라 돌려 잡아도 같다
 HOME = frame((0, 0, -1), (0, 1, 0), (0.75, 0.0, 0.95))
+TOOLS = {"rotor": TCP, "crate": 0.442}  # 툴 이름 -> 로봇 플랜지에서 툴 끝까지. 거치대의 슬롯 0이 로터 그리퍼, 1이 상자 그리퍼다
+# 상자 그리퍼(AF30A-50 + 훅/패널 핑거, 열림 자세). 로봇에 단 전체 조립체의 CAD 좌표가 로터 그리퍼와 같아서 GRIPPER를 그대로 쓴다
+# 툴 좌표로는 +X가 핑거 방향, 두 핑거가 ±Z로 벌어지고(-Z가 훅, +Z가 패널), 카메라 다리가 +Y다
+CRATE_TOOL = Path.home() / "Downloads/00_crate_full_assembly_TC_ext200_cam5_v1_open.stl"  # mm
+CRATE_TCP = TOOLS["crate"]  # 로봇 플랜지 면에서 핑거 끝까지
+BITE = 0.0095  # 열린 두 핑거 사이의 한가운데가 툴 축에서 +Z로 벗어난 거리(안쪽 면이 훅 -6.5, 패널 +25.5 mm)
+GRAB = 0.060  # 핑거를 벽 윗면 아래로 넣는 깊이. 날 길이 68 mm보다 깊으면 핑거 몸통이 벽에 닿는다
 
 # ── 카메라: Zivid 2+ M60 (시야 570 x 460 mm @ 600 mm, 2448 x 2048, 권장 거리 0.3~1.1 m). 시뮬에서는 절반 해상도로 찍는다 ──
 EYE_SIZE = (1224, 1024)
@@ -72,8 +87,9 @@ IK_RANGE = ((-3.0, 3.0), (-1.3, 1.5), (-2.6, 1.3), (-2.2, 2.2), (-2.3, 1.6), (-3
 IK_SEEDS = ((0.2, -0.5, 0.0, -0.87, 0.0), (-0.2, -0.9, 0.0, 0.7, 0.0))
 
 
-def chain():
-    out = Chain(ROBOT_URDF, "base_link", "flange", tool=pose((TCP, 0, 0)))
+def chain(tcp=TCP):
+    """tcp는 로봇 플랜지 면에서 툴 끝까지: 로터 그리퍼는 TCP, 상자 그리퍼는 CRATE_TCP."""
+    out = Chain(ROBOT_URDF, "base_link", "flange", tool=pose((tcp, 0, 0)))
     out.lower, out.upper = np.array(IK_RANGE).T
     return out
 
@@ -101,6 +117,25 @@ def scan(crate):
     s = 1.0 if crate[1, 3] >= 0 else -1.0
     eye = crate @ pose((0, 0, CRATE_FLOOR + SCAN), np.column_stack(((s, 0, 0), (0, -s, 0), (0, 0, -1))))
     return eye @ np.linalg.inv(TOOL_TO_EYE), eye
+
+
+def hold(crate, center):
+    """상자 그리퍼로 crate(월드 4x4)를 드는 툴 자세(핑거 끝 기준). center는 그 상자가 놓인 팔레트의 가운데 (x, y).
+
+    바깥을 향한 짧은 벽을 위에서 문다. 안쪽 벽은 이웃 상자와의 틈(10 mm)에 핑거가 들어가지 않는다(tools/stack_clear.py).
+    가정: 얇은 패널이 벽 바깥에, 훅이 상자 안에 온다(어느 쪽이 바깥인지는 그리퍼 설계 확인 전).
+    """
+    out = np.sign((crate[:2, 3] - center) @ crate[:2, 0]) * crate[:3, 0]
+    wall = crate[:3, 3] + out * (CRATE_SIZE[0] + CRATE_INNER[0]) / 4 + (0, 0, CRATE_SIZE[2] - GRAB)  # 벽 두께의 가운데
+    return frame((0, 0, -1), np.cross(out, (0, 0, -1)), wall - BITE * out)
+
+
+def seat(tool, tcp, center=STAND):
+    """거치대에서 tool("rotor" 또는 "crate")의 슬롯에 결합면을 맞춘 자세(월드, 툴 끝 기준). tcp는 지금 손목에 달린 툴의 길이(빈 손목이면 SPLIT), center는 두 슬롯의 가운데."""
+    center = np.array(center)
+    side = np.array((-center[1], center[0])) / np.linalg.norm(center)  # 로봇에서 볼 때 옆 방향
+    x, y = center + (list(TOOLS).index(tool) - 0.5) * STAND_PITCH * side
+    return frame((0, 0, -1), (0, 1, 0), (x, y, STAND_HEIGHT - (tcp - SPLIT)))
 
 
 def grasp(top, angle, lean=0.0):
@@ -163,10 +198,17 @@ def fence():
 
 
 if __name__ == "__main__":
-    for crate in CRATES:  # 상자가 팔레트 안에 있고 서로 겹치지 않는다
-        assert np.all(np.abs(crate[:2, 3] - PALLET) + np.array(CRATE_SIZE[:2]) / 2 <= np.array(PALLET_SIZE[:2]) / 2), crate[:2, 3]
-    gaps = [np.abs(a[:2, 3] - b[:2, 3]) - CRATE_SIZE[:2] for i, a in enumerate(CRATES) for b in CRATES[:i]]
+    gaps = [np.abs(a[:2, 3] - b[:2, 3]) - CRATE_SIZE[:2] for i, a in enumerate(STACK) for b in STACK[:i]]
     assert all(gap.max() >= 0 for gap in gaps), "상자가 겹친다"
+
+    empty = (TO_EMPTY @ pose((*PALLET, 0)))[:2, 3]  # 쌓는 배열: 두 팔레트가 겹치지 않고, 상자가 팔레트 안에 있고, 무는 자리가 바깥 짧은 벽 위다
+    assert (np.abs(empty - PALLET) >= PALLET_SIZE[:2]).any(), "두 팔레트가 겹친다"
+    for crate in STACK:
+        assert np.all(np.abs(crate[:2, 3] - PALLET) + np.array(CRATE_SIZE[:2]) / 2 <= np.array(PALLET_SIZE[:2]) / 2), crate[:2, 3]
+        for box, center in ((crate, PALLET), (TO_EMPTY @ crate, empty)):
+            bite = np.linalg.inv(box) @ hold(box, center) @ (0, 0, BITE, 1)  # 두 핑거 사이의 한가운데(상자 좌표)
+            assert CRATE_INNER[0] / 2 < abs(bite[0]) < CRATE_SIZE[0] / 2 and abs(bite[1]) < 1e-9 and np.isclose(bite[2], CRATE_SIZE[2] - GRAB), bite
+            assert np.linalg.norm((box @ bite)[:2] - center) > np.linalg.norm(box[:2, 3] - center), "무는 벽이 팔레트 안쪽을 향한다"
 
     panels = fence()  # 펜스가 빈틈없이 닫혀 있다
     for fixed, lo, hi, yaw in ((-FENCE_Y, *FENCE_X, np.pi / 2), (FENCE_Y, *FENCE_X, np.pi / 2), (FENCE_X[0], -FENCE_Y, FENCE_Y, 0.0), (FENCE_X[1], -FENCE_Y, FENCE_Y, 0.0)):
@@ -204,7 +246,7 @@ if __name__ == "__main__":
     spots = [(0, 0)] + [(sx * corner[0], sy * corner[1]) for sx in (-1, 1) for sy in (-1, 1)]
     lift = CRATE_SIZE[2] + 0.05 - (floor_top - INSERT)  # 핀 끝이 테두리 위 50mm로 올라올 때까지
     most, count = 0.0, 0
-    for n, crate in enumerate(CRATES):
+    for n, crate in enumerate(STACK):
         q = solve(arm, to_base @ scan(crate)[0])
         assert q is not None, f"상자 {n}: 스캔 자세에 닿지 못한다"
         most, count = max(most, stretch(q)), count + 1
@@ -220,8 +262,16 @@ if __name__ == "__main__":
         q = solve(arm, to_base @ target)
         assert q is not None, f"{name}에 닿지 못한다"
         most, count = max(most, stretch(q)), count + 1
+    for tool in TOOLS:  # 거치대: 어느 툴을 달았든(빈 손목 포함) 슬롯에 곧게 내려 결합면을 맞출 수 있다
+        for tcp in (TOOLS[tool], SPLIT):
+            fitted = chain(tcp)
+            q = solve(fitted, to_base @ back(seat(tool, tcp), STAND_LIFT))
+            path = fitted.line(q, to_base @ seat(tool, tcp)) if q is not None else None
+            assert path is not None, f"거치대 {tool} 슬롯에 곧게 내려가지 못한다(툴 길이 {tcp})"
+            most, count = max(most, *(stretch(q) for q in path)), count + 1
+    assert np.abs(seat("rotor", SPLIT)[:2, 3] - (TO_EMPTY @ pose((*PALLET, 0)))[:2, 3]).max() > PALLET_SIZE[0] / 2 + 0.125, "거치대가 빈 상자 팔레트 위다"
     assert most < 0.9, f"팔을 너무 뻗는다: {most:.1%}"
-    eye = scan(CRATES[0])[1]
+    eye = scan(STACK[0])[1]
     view = 2 * (SCAN - CRATE_SIZE[2] + CRATE_FLOOR) * np.array((EYE_SIZE[0], EYE_SIZE[1])) / 2 / EYE_F  # 상자 테두리 높이에서 보이는 범위
     assert np.all(view > np.array(CRATE_SIZE[:2]) + 0.02), f"상자가 화면에 다 안 들어온다: {view}"
-    print(f"layout 통과: 상자 {len(CRATES)}개, 펜스 {len(panels)}장, 한 층 51개, 자세 {count}개 모두 도달(팔 신장률 최대 {most:.1%}), 카메라 높이 {eye[2, 3]:.3f} m, 테두리 높이 시야 {view[0] * 1000:.0f} x {view[1] * 1000:.0f} mm")
+    print(f"layout 통과: 상자 {len(STACK)}개, 펜스 {len(panels)}장, 한 층 51개, 자세 {count}개 모두 도달(팔 신장률 최대 {most:.1%}), 카메라 높이 {eye[2, 3]:.3f} m, 테두리 높이 시야 {view[0] * 1000:.0f} x {view[1] * 1000:.0f} mm")

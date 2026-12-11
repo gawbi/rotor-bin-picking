@@ -10,16 +10,15 @@
 """
 
 import numpy as np
-from pxr import Gf, PhysxSchema, Usd, UsdGeom, UsdPhysics
 
-from layout import ASSETS, BASE, GRASP, GRIP_FORCE, HALF_TURN, HOME, ROBOT, STROKE, back, chain, solve
+from layout import ASSETS, BASE, GRASP, GRIP_FORCE, HALF_TURN, HOME, ROBOT, STROKE, TCP, back, chain, solve
 
 FINGERS = ["finger_plus", "finger_minus"]
 FINGER_GAINS = (1e5, 1e3)  # 조의 강성 N/m, 감쇠 N·s/m
 FINGER_SPEED = 0.02  # 조 하나가 움직이는 속도 m/s
 OPEN_FORCE = 100.0  # 쥐고 있지 않을 때 조의 힘 한계 N. 낮으면 무언가에 스칠 때 조가 밀려난다
 HOLD = 0.0008  # 쥔 채 붙들 때 목표를 멈춘 자리보다 이만큼 더 벌려 둔다. 구동력이 힘 한계에 걸리기에 충분하고, 놓쳐도 이만큼만 더 벌어진다
-CARRY_SPEED = 0.5  # 쥐고 옮길 때의 관절 속도 한계(비율)
+CARRY_SPEED = 0.5  # 쥐고 옮길 때의 관절 속도 한계(비율). 기본값이고 sim.py의 --carry로 바꾼다
 SETTLE = 0.012  # 이동이 끝났다고 보는 관절 오차 rad(~/화낙로봇에서 잰 값: 정상일 때 9mrad까지, 막히면 60mrad 넘게)
 
 
@@ -33,9 +32,26 @@ def smooth(t):
     return t * t * t * (10 - 15 * t + 6 * t * t)
 
 
+def joint_time(fitted, a, b, speed):
+    """관절 이동 a -> b에 걸리는 명령 시간(s). 5차 곡선의 최고 속도(평균의 1.875배)가 관절마다 속도 한계의 speed배가 되게 한다."""
+    return max(1.875 * np.max(np.abs(np.asarray(b) - a) / (fitted.speed * speed)), 0.3)
+
+
+def line_time(fitted, path, speed, turn=1.5):
+    """직선 경로(관절 K x 6)를 speed(m/s), turn(rad/s)으로 가는 명령 시간(s). 특이점 근처처럼 관절이 빨리 돌아야 하면 저절로 느려진다."""
+    start, end = fitted.fk(path[0]), fitted.fk(path[-1])
+    distance = np.linalg.norm(end[:3, 3] - start[:3, 3])
+    angle = np.arccos(np.clip((np.trace(start[:3, :3].T @ end[:3, :3]) - 1) / 2, -1, 1))
+    joints = np.max(np.abs(np.diff(path, axis=0)) / fitted.speed) * (len(path) - 1)
+    return max(1.875 * max(distance / speed, angle / turn, joints), 0.3)
+
+
 class Arm:
-    def __init__(self, stage, path="/World/Robot"):
-        self.path, self.chain, self.base = path, chain(), BASE
+    def __init__(self, stage, path="/World/Robot", tcp=TCP):
+        """tcp는 로봇 플랜지 면에서 툴 끝까지. 툴을 바꿔 달면 use()로 바꾼다."""
+        from pxr import Gf, UsdGeom  # Kit이 뜬 뒤에만 임포트할 수 있다. 위의 시간 계산은 Kit 없이 쓴다(tools/worktime.py)
+
+        self.path, self.chain, self.base = path, chain(tcp), BASE
         self.joints = self.chain.names + FINGERS
         UsdGeom.Xform.Define(stage, path).AddTranslateOp().Set(Gf.Vec3d(*BASE[:3, 3]))
         robot = stage.DefinePrim(path + "/robot")
@@ -46,6 +62,7 @@ class Arm:
         self.lead = 0.0  # 이 프레임에서 아직 보내지 않은 구간(s). substep()이 줄여 간다
         self.width = 0.0  # 지금 명령하고 있는 조 하나의 벌림(0 = 닫힘: 두 반쪽이 맞변 7mm 육각 핀이 된다)
         self.holding = False
+        self.carry = CARRY_SPEED
         self.dt = 1 / 60
         self.clock = lambda: 0.0  # 경고에 찍을 시뮬레이션 시간. sim.py가 넣어 준다
         self.art = None
@@ -53,6 +70,8 @@ class Arm:
     # ── 씬 준비 ──────────────────────────────────────────────────────────────
     def finish_stage(self, stage, grip_material):
         """에셋이 로드된 뒤 한 번. 손끝의 충돌체에 로터와 같은 접촉 여유(1mm)와 마찰 재질을 준다."""
+        from pxr import PhysxSchema, Usd, UsdGeom, UsdPhysics
+
         robot = stage.GetPrimAtPath(self.path + "/robot")
         for prim in Usd.PrimRange(robot):
             if prim.HasAPI(UsdPhysics.ArticulationRootAPI):
@@ -134,6 +153,10 @@ class Arm:
         assert np.isfinite(q).all(), "물리가 발산했다(관절값 NaN). 접촉이나 게인을 확인한다"
         return q[:6], float(q[6:].mean())
 
+    def use(self, tcp):
+        """툴을 바꿔 달았다: 이제부터 툴 끝은 플랜지에서 tcp(m)다. 관절각은 그대로다."""
+        self.chain = chain(tcp)
+
     def tool(self, q=None):
         """툴 자세(월드). q를 주지 않으면 명령 중인 자세."""
         return self.base @ self.chain.fk(self.q if q is None else q)
@@ -191,9 +214,8 @@ class Arm:
         """관절 보간 이동. speed는 각 관절 속도 한계에 대한 비율."""
         q = np.array(q, float)
         if self.holding:  # 쥔 것이 핀에서 밀리지 않게 천천히 간다
-            speed = min(speed, CARRY_SPEED)
-        duration = 1.875 * np.max(np.abs(q - self.q) / (self.chain.speed * speed))  # 5차 곡선의 최고 속도는 평균의 1.875배
-        return (yield from self._follow(np.array((self.q, q)), max(duration, 0.3)))
+            speed = min(speed, self.carry)
+        return (yield from self._follow(np.array((self.q, q)), joint_time(self.chain, self.q, q, speed)))
 
     def movel(self, target, speed=0.4, turn=1.5):
         """툴을 월드 자세 target까지 직선으로. speed m/s, turn rad/s."""
@@ -201,12 +223,7 @@ class Arm:
         path = self.chain.line(self.q, local)
         if path is None:
             raise Unreachable(f"{np.round(target[:3, 3], 3)} 까지 직선으로 갈 수 없다")
-        start = self.chain.fk(self.q)
-        distance = np.linalg.norm(local[:3, 3] - start[:3, 3])
-        angle = np.arccos(np.clip((np.trace(start[:3, :3].T @ local[:3, :3]) - 1) / 2, -1, 1))
-        # 직선 구간에서도 관절 속도 한계는 지킨다(특이점 근처에서는 관절이 빨리 돌아야 해서 저절로 느려진다).
-        joints = np.max(np.abs(np.diff(path, axis=0)) / self.chain.speed) * (len(path) - 1)
-        return (yield from self._follow(path, max(1.875 * max(distance / speed, angle / turn, joints), 0.3)))
+        return (yield from self._follow(path, line_time(self.chain, path, speed, turn)))
 
     def reach(self, target, speed=0.9):
         """툴이 월드 자세 target이 되는 곳으로 관절 이동."""
