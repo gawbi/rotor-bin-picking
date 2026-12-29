@@ -37,6 +37,8 @@ parser.add_argument("--carry", type=float, help="쥐고 옮길 때의 관절 속
 parser.add_argument("--approach", type=float, default=0.3, help="테두리 위에서 구멍 30 mm 위까지 곧게 내려가는 속도(m/s)")
 parser.add_argument("--insert", type=float, default=0.05, help="핀을 구멍에 넣는 마지막 30 mm의 속도(m/s)")
 parser.add_argument("--out", type=float, default=0.2, help="쥔 로터를 상자 테두리 위까지 빼 올리는 속도(m/s)")
+parser.add_argument("--blend", type=float, default=0.0, help="이어 가기(CNT): 자유 공간의 접점(구멍 위로 가기 -> 곧게 내려가기, 빼 올리기 -> 놓는 상자로 가기)에서 앞 명령의 끝을 이 비율만큼 겹치고 도착 판정을 기다리지 않는다. 0이면 지금처럼 멈춘다. tools/remaining.py는 0.05")
+parser.add_argument("--pipeline", action="store_true", help="비전: 높은 후보부터 첫 로터를 받아들일 때까지만 작업 시간에 넣고, 나머지 후보의 맞추기는 첫 집기 동작과 겹친 것으로 센다(겹치고 남는 몫만 더한다)")
 parser.add_argument("--no-eye", action="store_true", help="카메라 없이 시뮬레이터의 정답 자세로 집는다(비전 실패와 동작 실패를 가른다)")
 parser.add_argument("--noise", type=float, default=0.0, metavar="MM", help="깊이에 Zivid 유사 잡음(0.6m에서의 표준편차 mm)과 결손을 넣는다. 0이면 깨끗한 깊이")
 parser.add_argument("--err-mm", type=float, default=0.0, metavar="MM", help="카메라 위치를 이만큼 틀리게 안다(핸드아이 캘리브레이션 오차)")
@@ -429,9 +431,15 @@ def picking(ids):
                 shot = yield from eye.shoot()
                 shoot = arm.clock() - shoot
                 depth = degrade(shot["depth"], shot["rgb"], rng, args.noise / 1000) if args.noise else shot["depth"]
-                think = time.perf_counter()
-                found = [] if args.no_eye else vision.find(depth, EYE_K, seen_from @ wrong, crate)
+                think, timing = time.perf_counter(), []
+                found = [] if args.no_eye else vision.find(depth, EYE_K, seen_from @ wrong, crate, timing)
                 think = time.perf_counter() - think
+                behind = 0.0  # --pipeline: 첫 집기 동작과 겹쳐 계산할 수 있는 몫(s)
+                if args.pipeline and timing:
+                    # shortcut: 높이순 첫 후보를 받아들일 때까지를 앞에 둔다. pick_order나 choose()가 다른 로터를 먼저 고르면 실제로는 그만큼 더 기다린다, 순서 정책을 바꾸면 여기도 맞춘다
+                    ranked = sorted(timing, key=lambda item: -item[0])
+                    first = next((k for k, item in enumerate(ranked) if item[2]), len(ranked) - 1)
+                    behind = sum(item[1] for item in ranked[first + 1 :])
                 if args.capture:
                     cv2.imwrite(str(args.capture / f"scan{shots:03d}_rgb.png"), shot["rgb"][..., ::-1])
                     near, far = depth[depth > 0].min(), depth.max()
@@ -458,11 +466,12 @@ def picking(ids):
                     say(f"[{arm.clock():7.1f}s] 상자 {c}: 벽에 걸려 집을 방법이 없는 로터가 있다. 건너뛴다")
                 else:
                     chosen.append((top, exposed, score, target, aligned, lean))
-            events.append(("scan", c, round(began, 3), round(arm.clock(), 3), round(shoot, 3), round(think, 3), len(found)))
+            scan_event = ["scan", c, round(began, 3), round(arm.clock(), 3), round(shoot, 3), round(think, 3), len(found)]
+            events.append(scan_event)
             if not chosen:
                 say(f"[{arm.clock():7.1f}s] 상자 {c}: 집을 것이 없다(찾은 것 {len(found)}개). 다음 상자로")
                 break
-            for top, exposed, score, target, aligned, lean in chosen:
+            for k, (top, exposed, score, target, aligned, lean) in enumerate(chosen):
                 if len(log) >= args.picks:
                     break
                 began = arm.clock()
@@ -471,8 +480,8 @@ def picking(ids):
                 if args.video and eye:
                     inset = marked(shot["rgb"], seen_from @ wrong, found, top)
                 lift = LIFT + CRATE_SIZE[2] - (np.linalg.inv(crate) @ target)[2, 3]  # 핀 끝이 테두리 위 LIFT에 올 때까지
-                yield from arm.reach(back(target, lift))
-                yield from arm.movel(back(target, 0.03), speed=args.approach)
+                yield from arm.reach(back(target, lift), blend=args.blend)  # 테두리 위 자유 공간: 이어 가도 된다
+                yield from arm.movel(back(target, 0.03), speed=args.approach, floor=0.0 if args.blend else 0.3)  # 넣기 앞이라 여기서는 멈춘다
                 arrived = yield from arm.movel(target, speed=args.insert)  # 마지막 30mm는 천천히 넣는다
                 width = (yield from arm.grip()) if arrived else 0.0
                 result = "막힘" if not arrived else "헛집음" if not arm.holding else None
@@ -480,7 +489,7 @@ def picking(ids):
                     yield from arm.release()
                     skip.append(top[:3, 3])
                 # 기울여 들어갔으면 뺄 때는 곧게 위로 뺀다. 기운 축을 따라 빼면 로터가 옆으로 움직여 이웃에 걸린다
-                yield from arm.movel(pose((0, 0, lift)) @ target if lean else back(target, lift), speed=args.out)
+                yield from arm.movel(pose((0, 0, lift)) @ target if lean else back(target, lift), speed=args.out, blend=0.0 if result else args.blend)
                 if not result:
                     slipped = arm.measured()[1] > width + 0.0004  # 들어 올리는 사이에 조가 더 벌어졌다
                     over = drop_at + (*rng.uniform(-1, 1, 2) * (0.10, 0.05), 0)
@@ -501,6 +510,8 @@ def picking(ids):
                         yield from arm.reach(frame((0, 0, -1), (0, 1, 0), over))
                 log.append((len(log), round(arm.clock(), 1), c, n, round(off[0] * 1000, 3), round(off[1] * 1000, 3), round(np.degrees(off[2]), 2), round(np.degrees(off[3]), 2), round(exposed, 3), round(score, 3), int(aligned), round(np.degrees(lean)), round(width * 1000, 2), result))
                 events.append(("pick", c, round(began, 3), round(arm.clock(), 3), 0, 0, result))
+                if k == 0 and behind:  # 첫 집기 동작 동안 계산하고 남은 몫만 비전 시간으로 센다
+                    scan_event[5] = round(think - behind + max(0.0, behind - (arm.clock() - began)), 3)
                 say(f"[{arm.clock():7.1f}s] 집기 {len(log)}: 상자 {c} 로터 {n} -> {result}  (추정 오차 옆 {off[0] * 1000:.2f} mm, yaw {np.degrees(off[3]):.1f}도, 벌림 {width * 1000:.2f} mm{f', 툴 기울임 {np.degrees(lean):.0f}도' if lean else ''})")
                 if result != "성공":
                     break  # 무언가 움직였을 수 있다. 다시 찍는다

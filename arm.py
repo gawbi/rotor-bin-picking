@@ -37,13 +37,15 @@ def joint_time(fitted, a, b, speed):
     return max(1.875 * np.max(np.abs(np.asarray(b) - a) / (fitted.speed * speed)), 0.3)
 
 
-def line_time(fitted, path, speed, turn=1.5):
-    """직선 경로(관절 K x 6)를 speed(m/s), turn(rad/s)으로 가는 명령 시간(s). 특이점 근처처럼 관절이 빨리 돌아야 하면 저절로 느려진다."""
+def line_time(fitted, path, speed, turn=1.5, floor=0.3):
+    """직선 경로(관절 K x 6)를 speed(m/s), turn(rad/s)으로 가는 명령 시간(s). 특이점 근처처럼 관절이 빨리 돌아야 하면 저절로 느려진다.
+
+    floor: 명령 하나의 최소 시간. 이어 가는 접점의 짧은 쪽은 0으로 둔다(sim.py --blend, tools/remaining.py의 이어 가기 모델과 같다)."""
     start, end = fitted.fk(path[0]), fitted.fk(path[-1])
     distance = np.linalg.norm(end[:3, 3] - start[:3, 3])
     angle = np.arccos(np.clip((np.trace(start[:3, :3].T @ end[:3, :3]) - 1) / 2, -1, 1))
     joints = np.max(np.abs(np.diff(path, axis=0)) / fitted.speed) * (len(path) - 1)
-    return max(1.875 * max(distance / speed, angle / turn, joints), 0.3)
+    return max(1.875 * max(distance / speed, angle / turn, joints), floor)
 
 
 class Arm:
@@ -188,11 +190,15 @@ class Arm:
             self._send()
             yield
 
-    def _follow(self, path, duration):
-        """관절 경로(K x 6)를 duration초에 걸쳐 따라가고, 실제 관절이 따라올 때까지 기다린다. 도착했으면 True."""
+    def _follow(self, path, duration, blend=0.0):
+        """관절 경로(K x 6)를 duration초에 걸쳐 따라가고, 실제 관절이 따라올 때까지 기다린다. 도착했으면 True.
+
+        blend > 0이면 다음 명령으로 이어 간다(CNT): 명령 시간의 끝 blend 비율을 건너뛰고 도착 판정을 기다리지 않는다.
+        5차 곡선이라 끝 5%에서 가는 거리는 경로의 0.12%뿐이다. 자유 공간의 접점에만 쓴다(넣기 앞뒤, 쥐기와 놓기 앞에는 쓰지 않는다).
+        """
         last = len(path) - 1
         t = 0.0
-        while t < duration:
+        while t < duration * (1.0 - blend):
             t += self.dt
             s = smooth(t / duration) * last
             i = min(int(s), last - 1)
@@ -200,6 +206,9 @@ class Arm:
             self.velocity, self.q = (q - self.q) / self.dt, q
             self._send()
             yield
+        if blend > 0.0:  # 지금 명령 자세(self.q)에서 다음 명령이 시작한다
+            self.velocity = np.zeros(6)
+            return True
         self.q, self.velocity = np.array(path[-1]), np.zeros(6)
         for _ in range(int(2.0 / self.dt)):
             self._send()
@@ -210,24 +219,24 @@ class Arm:
         print(f"[{self.clock():7.1f}s] [ARM] 경고: 목표 자세에 못 미쳤다(무언가에 막혔을 수 있다). 관절 오차 {np.round(error, 3)}, 목표 {np.round(self.q, 2)}", flush=True)
         return False
 
-    def movej(self, q, speed=0.9):
-        """관절 보간 이동. speed는 각 관절 속도 한계에 대한 비율."""
+    def movej(self, q, speed=0.9, blend=0.0):
+        """관절 보간 이동. speed는 각 관절 속도 한계에 대한 비율. blend는 _follow 참고."""
         q = np.array(q, float)
         if self.holding:  # 쥔 것이 핀에서 밀리지 않게 천천히 간다
             speed = min(speed, self.carry)
-        return (yield from self._follow(np.array((self.q, q)), joint_time(self.chain, self.q, q, speed)))
+        return (yield from self._follow(np.array((self.q, q)), joint_time(self.chain, self.q, q, speed), blend))
 
-    def movel(self, target, speed=0.4, turn=1.5):
-        """툴을 월드 자세 target까지 직선으로. speed m/s, turn rad/s."""
+    def movel(self, target, speed=0.4, turn=1.5, blend=0.0, floor=0.3):
+        """툴을 월드 자세 target까지 직선으로. speed m/s, turn rad/s. blend는 _follow, floor는 line_time 참고."""
         local = np.linalg.inv(self.base) @ target
         path = self.chain.line(self.q, local)
         if path is None:
             raise Unreachable(f"{np.round(target[:3, 3], 3)} 까지 직선으로 갈 수 없다")
-        return (yield from self._follow(path, line_time(self.chain, path, speed, turn)))
+        return (yield from self._follow(path, line_time(self.chain, path, speed, turn, floor), blend))
 
-    def reach(self, target, speed=0.9):
+    def reach(self, target, speed=0.9, blend=0.0):
         """툴이 월드 자세 target이 되는 곳으로 관절 이동."""
-        return (yield from self.movej(self.solve(target), speed))
+        return (yield from self.movej(self.solve(target), speed, blend))
 
     def _slew(self, width):
         """명령 벌림을 width 쪽으로 한 프레임만큼 옮긴다. 다 왔으면 True."""

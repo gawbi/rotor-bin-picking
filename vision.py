@@ -13,6 +13,8 @@
 자체 검사: python vision.py   (CAD로 합성한 깊이 영상에서 정답과 비교한다. 30초쯤 걸린다)
 """
 
+import time
+
 import cv2
 import numpy as np
 import trimesh
@@ -62,8 +64,12 @@ def _match(xy, on, angles, shifts):
     return (f * o).sum(-1) / np.sqrt((f * f).sum(-1) * (o * o).sum() + 1e-12)
 
 
-def find(depth, K, eye, crate):
-    """depth: 광축 방향 거리(m, H x W. 못 잰 화소는 0이나 nan). K: 3x3. eye: 카메라 광학 좌표(x 오른쪽, y 아래, z 앞)의 월드 자세. crate: 상자의 월드 자세."""
+def find(depth, K, eye, crate, timing=None):
+    """depth: 광축 방향 거리(m, H x W. 못 잰 화소는 0이나 nan). K: 3x3. eye: 카메라 광학 좌표(x 오른쪽, y 아래, z 앞)의 월드 자세. crate: 상자의 월드 자세.
+
+    timing: 리스트를 주면 평면까지 맞춘 후보마다 (상자 좌표의 높이 m, CAD 겹쳐 맞추기에 든 시간 s, 받아들였는가)를 채운다.
+    sim.py --pipeline이 "첫 로터만 맞추고 나머지는 이동 중에" 계산할 때의 시간을 여기서 나눈다. 결과는 timing과 관계없이 같다.
+    """
     v, u = np.nonzero(np.isfinite(depth) & (depth > 0))
     far = depth[v, u]
     points = np.column_stack(((u - K[0, 2]) * far / K[0, 0], (v - K[1, 2]) * far / K[1, 1], far))
@@ -116,6 +122,7 @@ def find(depth, K, eye, crate):
         # 모양을 맞출 때 빼는 점 둘. 평면보다 위의 점: 이 로터를 덮은 다른 것이다(그 테두리가 가짜 윤곽이 된다. 노출 비율을 셀 때만 쓴다).
         # 로터 두께 안에 있는 점: 구멍의 벽이다. 비스듬히 보면 벽이 여러 화소에 찍히는데 전부 테두리 한 줄에 몰려서,
         # 넣으면 중심이 화면 바깥쪽으로 끌려간다(상자 끝에서 0.3mm, 실측).
+        began = time.perf_counter()
         fair = ~covered & ~((local[:, 2] < -ON) & (local[:, 2] > 0.001 - ROTOR_T))
         xy, on = everything[fair], local[fair, 2] > -ON
 
@@ -140,7 +147,10 @@ def find(depth, K, eye, crate):
         face = _on_face(everything, np.array((yaw,)), shift[None])[0, 0]
         expected = FACE_AREA * (K[0, 0] / np.median(far[near])) ** 2  # 다 보인다면 윗면에 떨어질 점의 수
         exposed = (~covered)[face].mean() if face.sum() > 0.5 * expected else 0.0
-        if score < MIN_SCORE or exposed < MIN_EXPOSED:
+        accepted = score >= MIN_SCORE and exposed >= MIN_EXPOSED
+        if timing is not None:
+            timing.append((float(c), time.perf_counter() - began, accepted))
+        if not accepted:
             continue
         top = pose((*center, c), plane) @ pose((*shift, 0), rot((0, 0, 1), yaw))
         found.append((crate @ top, float(exposed), float(score)))
